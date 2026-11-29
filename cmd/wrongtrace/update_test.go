@@ -32,6 +32,7 @@ func TestCompareVersions(t *testing.T) {
 func TestReleaseAssetName(t *testing.T) {
 	cases := map[string]string{
 		"linux/amd64":   "wrongtrace-v1.2.3-linux-amd64",
+		"linux/arm64":   "wrongtrace-v1.2.3-linux-arm64",
 		"darwin/arm64":  "wrongtrace-v1.2.3-darwin-arm64",
 		"darwin/amd64":  "wrongtrace-v1.2.3-darwin-amd64",
 		"windows/amd64": "wrongtrace-v1.2.3-windows-amd64.exe",
@@ -43,7 +44,7 @@ func TestReleaseAssetName(t *testing.T) {
 			t.Errorf("releaseAssetName(%s) = %q, %v; want %q", plat, got, err, want)
 		}
 	}
-	if _, err := releaseAssetName("v1.2.3", "linux", "arm64"); err == nil {
+	if _, err := releaseAssetName("v1.2.3", "linux", "386"); err == nil {
 		t.Error("expected an error for an unpublished platform")
 	}
 }
@@ -78,5 +79,30 @@ func TestLatestReleaseTagFollowsRedirect(t *testing.T) {
 	tag, err := latestReleaseTag(context.Background(), srv.Client())
 	if err != nil || tag != "v9.8.7" {
 		t.Fatalf("latestReleaseTag = %q, %v; want v9.8.7", tag, err)
+	}
+}
+
+func TestFetchChecksumRequiresManifest(t *testing.T) {
+	const asset = "wrongtrace-v1.2.3-windows-amd64.exe"
+	const sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/releases/download/v1.2.3/checksums.txt" {
+			_, _ = w.Write([]byte(sum + "  " + asset + "\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	prev := releaseBaseURL
+	releaseBaseURL = srv.URL
+	defer func() { releaseBaseURL = prev }()
+
+	if got, err := fetchChecksum(t.Context(), srv.Client(), "v1.2.3", asset); err != nil || got != sum {
+		t.Fatalf("control: fetchChecksum = %q, %v; want %q", got, err, sum)
+	}
+	t.Log("CONTROL OK: the published checksum is read")
+	if got, err := fetchChecksum(t.Context(), srv.Client(), "v1.2.2", asset); err == nil {
+		t.Fatalf("EXPECTED: missing manifest fails; ACTUAL: got %q and no error; PROBLEM CONFIRMED", got)
 	}
 }

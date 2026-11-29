@@ -9,7 +9,8 @@ name: Release
 # package breaks on "undefined: Node". (modernc.org/sqlite is the CGO-free
 # dependency; tree-sitter is not.) Platform strategy therefore avoids CGO
 # cross-toolchains wherever a native runner exists:
-#   linux/amd64   -> native on ubuntu-latest
+#   linux/amd64   -> native on Ubuntu 22.04 for glibc compatibility
+#   linux/arm64   -> native on Ubuntu 22.04 ARM
 #   windows/amd64 -> cross from ubuntu with mingw-w64 (apt gcc-mingw-w64-x86_64)
 #   darwin/arm64  -> native on macos-latest (Apple Silicon)
 #   darwin/amd64  -> cross from the arm64 Mac with `clang -arch x86_64`
@@ -22,9 +23,13 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  RELEASE_VERSION: ${{ github.event_name == 'push' && github.ref_name || 'v0.0.0-preview' }}
 
 jobs:
   build:
@@ -37,7 +42,10 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-22.04
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-22.04-arm
           - goos: windows
             goarch: amd64
             runner: ubuntu-latest
@@ -83,7 +91,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '1'
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="$RELEASE_VERSION"
           EXT=""
           if [ "${GOOS}" = "windows" ]; then EXT=".exe"; fi
           case "${GOOS}-${GOARCH}" in
@@ -103,11 +111,76 @@ jobs:
           path: release/*
           if-no-files-found: error
 
+  smoke:
+    name: Run release binary on ${{ matrix.goos }}-${{ matrix.goarch }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64, runner: ubuntu-22.04 }
+          - { goos: linux, goarch: arm64, runner: ubuntu-22.04-arm }
+          - { goos: windows, goarch: amd64, runner: windows-latest }
+          - { goos: darwin, goarch: amd64, runner: macos-15-intel }
+          - { goos: darwin, goarch: arm64, runner: macos-latest }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wrongtrace-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: release
+      - name: Check version, SQLite, dashboard and IPC
+        shell: bash
+        env:
+          WT_OS: ${{ matrix.goos }}
+          WT_ARCH: ${{ matrix.goarch }}
+        run: |
+          EXE="$PWD/release/wrongtrace-$RELEASE_VERSION-$WT_OS-$WT_ARCH"
+          if [ "$WT_OS" = windows ]; then EXE="$EXE.exe"; fi
+          chmod +x "$EXE"
+          unset WRONGTRACE_PORT WRONGTRACE_SOCKET WRONGTRACE_TOKEN
+          TEST_DIR="$(mktemp -d)"
+          TEST_PID=""
+          cleanup() {
+            if [ -n "$TEST_PID" ]; then kill "$TEST_PID" 2>/dev/null || true; fi
+            cat "$TEST_DIR/daemon.log" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          mkdir "$TEST_DIR/workspace"
+          export WRONGTRACE_HOME="$TEST_DIR/data"
+          if [ "$WT_OS" = windows ]; then
+            export WRONGTRACE_HOME="$(cygpath -am "$WRONGTRACE_HOME")"
+          fi
+          cd "$TEST_DIR/workspace"
+          test "$("$EXE" --version)" = "wrongtrace version $RELEASE_VERSION"
+          "$EXE" status
+          test -s "$TEST_DIR/data/wrongtrace.db"
+          "$EXE" start --port 3444 >"$TEST_DIR/daemon.log" 2>&1 &
+          TEST_PID=$!
+          BASE=http://127.0.0.1:3444
+          for attempt in {1..30}; do
+            kill -0 "$TEST_PID"
+            if curl -fsS --max-time 2 "$BASE/api/health" -o "$TEST_DIR/health.json"; then break; fi
+            sleep 1
+          done
+          grep -qE '"service"[[:space:]]*:[[:space:]]*"wrongtrace"' "$TEST_DIR/health.json"
+          grep -qE '"socket_path"[[:space:]]*:[[:space:]]*"[^"]+"' "$TEST_DIR/health.json"
+          grep -Fq "\"version\":\"$RELEASE_VERSION\"" "$TEST_DIR/health.json"
+          curl -fsS --max-time 5 "$BASE/" -o "$TEST_DIR/index.html"
+          ENTRY="$(grep -Eo '/assets/[^"]+\.js' "$TEST_DIR/index.html" | head -n 1)"
+          test -n "$ENTRY"
+          curl -fsS --max-time 5 "$BASE$ENTRY" -o "$TEST_DIR/dashboard.js"
+          test -s "$TEST_DIR/dashboard.js"
+
   release:
     name: Create release and attach binaries
-    needs: build
+    needs: [build, smoke]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
       # Full history so the annotated tag object (and its message) is
       # available for release notes.
@@ -131,26 +204,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="$RELEASE_VERSION"
+          if draft="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"; then
+            if [ "$draft" != false ]; then
+              echo "Release $TAG already exists as a draft. Review it before retrying." >&2
+              exit 1
+            fi
+
+            published="$(mktemp -d)"
+            trap 'rm -rf "$published"' EXIT
+            gh release download "$TAG" --dir "$published"
+            for asset in release/*; do
+              if ! cmp -s "$asset" "$published/$(basename "$asset")"; then
+                echo "Published file differs or is missing: $(basename "$asset"). Use a new version to publish changed binaries." >&2
+                exit 1
+              fi
+            done
+            echo "Release $TAG already contains these exact files."
+            exit 0
+          fi
+
           NOTES="$(git tag -l --format='%(contents)' "${TAG}")"
 
           # Annotated tag message as notes; generated notes for a
           # lightweight tag (empty message).
           if [ -n "${NOTES}" ]; then
-            if gh release create "${TAG}" release/* \
+            gh release create "${TAG}" release/* \
               --title "WrongTrace ${TAG}" \
               --notes "${NOTES}" \
-              --verify-tag; then
-              exit 0
-            fi
+              --verify-tag
           else
-            if gh release create "${TAG}" release/* \
+            gh release create "${TAG}" release/* \
               --title "WrongTrace ${TAG}" \
               --generate-notes \
-              --verify-tag; then
-              exit 0
-            fi
+              --verify-tag
           fi
-
-          # Release already exists (e.g. re-run): attach/overwrite assets.
-          gh release upload "${TAG}" release/* --clobber

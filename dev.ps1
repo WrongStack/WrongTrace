@@ -41,7 +41,10 @@ if ($Port -le 0) {
 
 $daemonPort = if ($NoUI) { $Port } else { $Port + 1 }
 
-foreach ($tool in 'go', 'npm') {
+$tools = @()
+if (-not $NoBuild) { $tools += 'go' }
+if (-not $NoUI) { $tools += 'npm' }
+foreach ($tool in $tools) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
         Write-Error "dev.ps1: $tool not found in PATH"
     }
@@ -74,9 +77,6 @@ if (-not $NoBuild) {
     }
 }
 
-# Clean up any lingering wrongtrace processes before starting
-Get-Process -Name wrongtrace -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-
 if (-not $NoUI -and (-not (Test-Path (Join-Path $Root 'web\node_modules')) -or -not (Test-Path (Join-Path $Root 'web\node_modules\.bin\vite.cmd')))) {
     Write-Host '==> installing dashboard dependencies' -ForegroundColor Cyan
     Push-Location (Join-Path $Root 'web')
@@ -89,8 +89,8 @@ $daemon = $null
 $vite = $null
 $wrongtraceHome = if ($env:WRONGTRACE_HOME) { $env:WRONGTRACE_HOME } else { Join-Path $HOME '.wrongtrace' }
 New-Item -ItemType Directory -Force $wrongtraceHome | Out-Null
-$daemonLog = Join-Path $wrongtraceHome 'daemon.log'
-$daemonOut = Join-Path $wrongtraceHome 'daemon-out.log'
+$daemonLog = Join-Path $wrongtraceHome 'dev-daemon.log'
+$daemonOut = Join-Path $wrongtraceHome 'dev-daemon-out.log'
 
 function Get-DaemonLogColor {
     param([Parameter(Mandatory)][string]$Line)
@@ -181,8 +181,8 @@ try {
         "--socket=$Socket"
     )
     if ($WatchDir -ne '') {
-        $daemonArgs += "--watch=$WatchDir"
-        $daemonArgs += "--repo=$(Split-Path $WatchDir -Leaf)"
+        $daemonArgs += "--watch=""$WatchDir"""
+        $daemonArgs += "--repo=""$(Split-Path $WatchDir -Leaf)"""
     }
     $daemon = Start-Process -FilePath $Bin -PassThru -WindowStyle Hidden -ArgumentList $daemonArgs -RedirectStandardError $daemonLog -RedirectStandardOutput $daemonOut
 

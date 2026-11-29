@@ -3,8 +3,8 @@
     WrongTrace installer for Windows.
 
 .DESCRIPTION
-    Downloads the WrongTrace release binary, verifies its SHA-256 checksum when
-    the release publishes one, installs it as wrongtrace.exe, and adds the
+    Downloads the WrongTrace release binary, verifies its published SHA-256
+    checksum, installs it as wrongtrace.exe, and adds the
     install directory to the user PATH.
 
         irm https://raw.githubusercontent.com/WrongStack/WrongTrace/master/install.ps1 | iex
@@ -52,21 +52,44 @@ function Get-UserPathEntries {
 }
 
 function Test-SamePath([string]$A, [string]$B) {
-    return $A.TrimEnd('\') -ieq $B.TrimEnd('\')
+    $entry = [Environment]::ExpandEnvironmentVariables($A.Trim().Trim('"'))
+    return $entry.TrimEnd('\', '/') -ieq $B.TrimEnd('\', '/')
+}
+
+function Open-InstallLock {
+    $handle = [IO.File]::Open("$Target.update.lock", 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+    try {
+        $handle.Lock(0, 1)
+        return $handle
+    } catch {
+        $handle.Dispose()
+        throw "Could not lock $Target for installation. Another install or update may be running: $($_.Exception.Message)"
+    }
+}
+
+function Clear-InstallBackups {
+    Remove-Item -LiteralPath "$Target.old" -Force -ErrorAction SilentlyContinue
+    foreach ($backup in Get-ChildItem -LiteralPath $InstallDir -File -Filter 'wrongtrace.exe.update-*.exe.old') {
+        Remove-Item -LiteralPath $backup.FullName -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if ($Uninstall) {
-    foreach ($f in @($Target, "$Target.old")) {
-        if (Test-Path $f) { Remove-Item $f -Force; Write-Info "Removed $f" }
+    if (Test-Path -LiteralPath $InstallDir -PathType Container) {
+        $installLock = Open-InstallLock
+        try {
+            if (Test-Path -LiteralPath $Target) {
+                Remove-Item -LiteralPath $Target -Force
+                Write-Info "Removed $Target"
+            }
+            Clear-InstallBackups
+        } finally { $installLock.Dispose() }
     }
     $entries = Get-UserPathEntries
     $kept = @($entries | Where-Object { -not (Test-SamePath $_ $InstallDir) })
-    if ($kept.Count -ne $entries.Count) {
+    if (-not $NoModifyPath -and $kept.Count -ne $entries.Count) {
         [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
         Write-Info "Removed $InstallDir from the user PATH"
-    }
-    if ((Test-Path $InstallDir) -and -not (Get-ChildItem $InstallDir -Force)) {
-        Remove-Item $InstallDir -Force
     }
     Write-Info 'Data in %WRONGTRACE_HOME% (default ~\.wrongtrace) was left in place; delete it manually if unwanted.'
     return
@@ -91,6 +114,7 @@ if (-not $Version) {
     $req = [Net.HttpWebRequest]::Create("$RepoUrl/releases/latest")
     $req.Method = 'HEAD'
     $req.AllowAutoRedirect = $true
+    $req.Timeout = 30000
     $resp = $req.GetResponse()
     try { $final = $resp.ResponseUri.AbsoluteUri } finally { $resp.Close() }
     if ($final -notmatch '/tag/([^/]+)$') {
@@ -103,58 +127,55 @@ if (-not $Version.StartsWith('v')) { $Version = "v$Version" }
 $Asset = "wrongtrace-$Version-windows-$Arch.exe"
 $Base = "$RepoUrl/releases/download/$Version"
 
-$Tmp = Join-Path ([IO.Path]::GetTempPath()) ("wrongtrace-install-" + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $Tmp | Out-Null
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+$download = Join-Path $InstallDir ("wrongtrace.exe.update-" + [Guid]::NewGuid().ToString('N') + '.exe')
+$sumsFile = "$download.sha256"
 try {
-    $Download = Join-Path $Tmp 'wrongtrace.exe'
     Write-Info "Downloading WrongTrace $Version (windows-$Arch)"
     try {
-        Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $Download -UseBasicParsing
+        Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $download -UseBasicParsing -TimeoutSec 300
     } catch {
         throw "Download failed: $Base/$Asset ($($_.Exception.Message))"
     }
 
     # --- Checksum ------------------------------------------------------------
-    $sumsFile = Join-Path $Tmp 'checksums.txt'
-    $haveSums = $true
     try {
-        Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile $sumsFile -UseBasicParsing
+        Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile $sumsFile -UseBasicParsing -TimeoutSec 30
     } catch {
-        $haveSums = $false
-        Write-Warn "Release $Version publishes no checksums.txt; skipping checksum verification."
+        throw "Could not download checksums.txt for $Version ($($_.Exception.Message))"
     }
-    if ($haveSums) {
-        $expected = $null
-        foreach ($line in Get-Content $sumsFile) {
-            $parts = $line -split '\s+', 2
-            if ($parts.Count -eq 2 -and $parts[1].TrimStart('*').Trim() -eq $Asset) { $expected = $parts[0] }
+    $expected = $null
+    foreach ($line in Get-Content -LiteralPath $sumsFile) {
+        $parts = $line -split '\s+', 2
+        if ($parts.Count -eq 2 -and $parts[1].TrimStart('*').Trim() -ceq $Asset) { $expected = $parts[0] }
+    }
+    if ($expected -notmatch '^[0-9a-fA-F]{64}$') { throw "No valid checksum for $Asset in checksums.txt" }
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $download).Hash
+    if ($actual -ine $expected) { throw "Checksum mismatch (expected $expected, got $actual)" }
+    Write-Info 'Checksum verified'
+
+    $reported = & $download --version
+    if ($LASTEXITCODE -ne 0 -or $reported -cne "wrongtrace version $Version") {
+        throw "The downloaded binary did not report the expected version $Version (got '$reported')."
+    }
+
+    $installLock = Open-InstallLock
+    $backup = "$download.old"
+    try {
+        if (Test-Path -LiteralPath $Target) {
+            Move-Item -LiteralPath $Target -Destination $backup
         }
-        if (-not $expected) { throw "$Asset is not listed in checksums.txt" }
-        $actual = (Get-FileHash -Algorithm SHA256 $Download).Hash
-        if ($actual -ine $expected) { throw "Checksum mismatch (expected $expected, got $actual)" }
-        Write-Info 'Checksum verified'
-    }
-
-    & $Download --version *> $null
-    if ($LASTEXITCODE -ne 0) { throw 'The downloaded binary does not run on this system.' }
-
-    # --- Install -------------------------------------------------------------
-    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    if (Test-Path "$Target.old") { Remove-Item "$Target.old" -Force -ErrorAction SilentlyContinue }
-    if (Test-Path $Target) {
-        # A running daemon locks wrongtrace.exe against overwrite but not rename.
-        Move-Item $Target "$Target.old" -Force
-    }
-    try {
-        Move-Item $Download $Target -Force
-    } catch {
-        if (Test-Path "$Target.old") { Move-Item "$Target.old" $Target -Force }
-        throw
-    }
-    Remove-Item "$Target.old" -Force -ErrorAction SilentlyContinue
-    Write-Info "Installed $(& $Target --version) to $Target"
+        try {
+            Move-Item -LiteralPath $download -Destination $Target
+        } catch {
+            if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $Target }
+            throw
+        }
+        Clear-InstallBackups
+    } finally { $installLock.Dispose() }
+    Write-Info "Installed $reported to $Target"
 } finally {
-    Remove-Item $Tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $download,$sumsFile -Force -ErrorAction SilentlyContinue
 }
 
 # --- PATH --------------------------------------------------------------------
@@ -163,14 +184,18 @@ if (-not $onUserPath) {
     if ($NoModifyPath) {
         Write-Warn "$InstallDir is not on your PATH; add it manually."
     } else {
-        $entries = @(Get-UserPathEntries) + $InstallDir
+        $entries = @($InstallDir) + @(Get-UserPathEntries)
         [Environment]::SetEnvironmentVariable('Path', ($entries -join ';'), 'User')
         Write-Info "Added $InstallDir to the user PATH (new terminals pick it up automatically)"
     }
 }
 # Make it usable in this session immediately.
-if (-not (($env:Path -split ';') | Where-Object { $_ -and (Test-SamePath $_ $InstallDir) })) {
-    $env:Path = "$InstallDir;$env:Path"
+$currentEntries = @($env:Path -split ';' | Where-Object { $_ -and -not (Test-SamePath $_ $InstallDir) })
+$env:Path = (@($InstallDir) + $currentEntries) -join ';'
+
+$resolved = Get-Command wrongtrace -ErrorAction SilentlyContinue
+if ($resolved -and ($resolved.CommandType -ne 'Application' -or -not (Test-SamePath $resolved.Source $Target))) {
+    Write-Warn "'wrongtrace' resolves to $($resolved.Definition). Use '$Target' or remove the conflicting command."
 }
 
 Write-Host ''

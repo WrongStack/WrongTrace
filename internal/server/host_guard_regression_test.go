@@ -143,11 +143,15 @@ func TestHealth_DiagnosticsOnlyForTrustedCallers(t *testing.T) {
 		_, repo := body["repo"]
 		_, sock := body["socket_path"]
 		_, ws := body["ws_clients"]
-		return repo || sock || ws
+		buildVersion, versionPresent := body["version"]
+		if versionPresent && buildVersion != "v9.4.1" {
+			t.Fatalf("health reported version %q, want v9.4.1", buildVersion)
+		}
+		return repo || sock || ws || versionPresent
 	}
 
 	t.Setenv("WRONGTRACE_TOKEN", "")
-	open, _ := newGuardTestServer(t, Config{SocketPath: "/tmp/x.sock"})
+	open, _ := newGuardTestServer(t, Config{SocketPath: "/tmp/x.sock", BuildVersion: "v9.4.1"})
 	if !hasDetail(serve(open, http.MethodGet, "/api/health", "127.0.0.1:3444", nil)) {
 		t.Error("no-token loopback caller lost health diagnostics (dashboard needs socket_path)")
 	}
@@ -158,7 +162,7 @@ func TestHealth_DiagnosticsOnlyForTrustedCallers(t *testing.T) {
 		t.Error("no-token remote caller received health diagnostics")
 	}
 
-	tokened, _ := newGuardTestServer(t, Config{AuthToken: "sekret", SocketPath: "/tmp/x.sock"})
+	tokened, _ := newGuardTestServer(t, Config{AuthToken: "sekret", SocketPath: "/tmp/x.sock", BuildVersion: "v9.4.1"})
 	if hasDetail(serve(tokened, http.MethodGet, "/api/health", "127.0.0.1:3444", nil)) {
 		t.Error("unauthenticated caller on a tokened daemon received health diagnostics")
 	}
@@ -166,6 +170,24 @@ func TestHealth_DiagnosticsOnlyForTrustedCallers(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer sekret")
 	})) {
 		t.Error("authenticated caller lost health diagnostics")
+	}
+}
+
+func TestSettingsAndHealthReportTheRunningBuildVersion(t *testing.T) {
+	t.Setenv("WRONGTRACE_TOKEN", "")
+	const version = "v9.4.1"
+	s, _ := newGuardTestServer(t, Config{BuildVersion: version})
+	for _, path := range []string{"/api/health", "/api/settings"} {
+		rec := serve(s, http.MethodGet, path, "127.0.0.1:3444", nil)
+		var body struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		if rec.Code != http.StatusOK || body.Version != version {
+			t.Fatalf("%s returned status %d and version %q, want 200 and %q", path, rec.Code, body.Version, version)
+		}
 	}
 }
 

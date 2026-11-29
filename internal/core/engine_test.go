@@ -164,17 +164,26 @@ func TestFileOperationRunID_AmbiguousSamePathIsUnknownAndConsumed(t *testing.T) 
 	}
 }
 
-// TestCorrelation_WindowPruning shrinks the correlation window so expiry can
-// be exercised in real time: expired runs are pruned lazily on read and no
-// longer offered for event attribution.
+// TestCorrelation_WindowPruning supplies expired timestamps so SQLite latency
+// cannot accidentally expire the run that should still be active.
 func TestCorrelation_WindowPruning(t *testing.T) {
 	e, _ := newTestEngine(t)
-	e.correlate = 50 * time.Millisecond
+	e.correlate = time.Hour
+	expire := func(id string) {
+		e.runMu.Lock()
+		defer e.runMu.Unlock()
+		meta, ok := e.activeRuns[id]
+		if !ok {
+			t.Fatalf("run %q missing before expiry", id)
+		}
+		meta.LastSeen = time.Now().Add(-2 * e.correlate)
+		e.activeRuns[id] = meta
+	}
 
 	if err := e.ReportRun(reportFor("r-old")); err != nil {
 		t.Fatalf("report r-old: %v", err)
 	}
-	time.Sleep(70 * time.Millisecond)
+	expire("r-old")
 	if err := e.ReportRun(reportFor("r-new")); err != nil {
 		t.Fatalf("report r-new: %v", err)
 	}
@@ -190,7 +199,7 @@ func TestCorrelation_WindowPruning(t *testing.T) {
 		t.Errorf("recentRunID = %q, want r-new", got)
 	}
 
-	time.Sleep(70 * time.Millisecond)
+	expire("r-new")
 
 	if runs := e.ActiveRuns(); len(runs) != 0 {
 		t.Errorf("all runs expired, ActiveRuns = %+v", runs)

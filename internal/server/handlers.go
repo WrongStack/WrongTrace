@@ -25,12 +25,13 @@ import (
 
 // Handlers holds the dependencies the route handlers need.
 type Handlers struct {
-	Engine     EngineAPI
-	Profiler   *profiler.Collector
-	Proxy      *proxy.GatewayProxy
-	SocketPath string
+	Engine       EngineAPI
+	Profiler     *profiler.Collector
+	Proxy        *proxy.GatewayProxy
+	SocketPath   string
+	BuildVersion string
 	// HealthDetail decides whether /api/health may include diagnostics
-	// (repo, socket_path, ws_clients). Nil means never.
+	// (repo, socket_path, ws_clients, version). Nil means never.
 	HealthDetail func(*http.Request) bool
 }
 
@@ -98,6 +99,9 @@ func (h *Handlers) Health(w http.ResponseWriter, r *http.Request) {
 		body["repo"] = h.Engine.Repo()
 		body["ws_clients"] = h.Engine.Hub().ClientCount()
 		body["socket_path"] = h.SocketPath
+		if h.BuildVersion != "" {
+			body["version"] = h.BuildVersion
+		}
 	}
 	writeJSON(w, http.StatusOK, body)
 }
@@ -1161,7 +1165,9 @@ func (h *Handlers) RemoveProject(w http.ResponseWriter, r *http.Request) {
 
 // GetSettings returns current application settings.
 func (h *Handlers) GetSettings(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, h.Engine.GetSettings())
+	settings := h.Engine.GetSettings()
+	settings.Version = h.BuildVersion
+	writeJSON(w, http.StatusOK, settings)
 }
 
 // UpdateSettings updates application settings.
@@ -1176,6 +1182,7 @@ func (h *Handlers) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save settings")
 		return
 	}
+	updated.Version = h.BuildVersion
 	writeJSON(w, http.StatusOK, updated)
 }
 

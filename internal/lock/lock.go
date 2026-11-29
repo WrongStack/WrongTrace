@@ -73,12 +73,8 @@ func Acquire(dataDir string, port int) (*InstanceLock, error) {
 	// concurrently started daemons both passed step 1 and 2, and the
 	// different-port bypass where a healthy daemon on another port was
 	// invisible to isDaemonAlive.
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := TryFile(lockPath)
 	if err != nil {
-		return nil, fmt.Errorf("open lock file: %w", err)
-	}
-	if err := tryLock(f); err != nil {
-		_ = f.Close()
 		if errors.Is(err, ErrAlreadyRunning) {
 			if livePID > 0 {
 				return nil, fmt.Errorf("%w (PID %d, lock file held by another daemon)", ErrAlreadyRunning, livePID)
@@ -104,6 +100,20 @@ func Acquire(dataDir string, port int) (*InstanceLock, error) {
 		file:     f,
 		pid:      currentPID,
 	}, nil
+}
+
+// TryFile takes a non-blocking exclusive lock until the returned file is closed.
+// Keep the lock file in place so all callers lock the same filesystem object.
+func TryFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open lock file: %w", err)
+	}
+	if err := tryLock(f); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return f, nil
 }
 
 // Release releases the lock and removes the PID file. daemon.lock itself is

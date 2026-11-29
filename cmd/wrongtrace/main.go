@@ -383,11 +383,12 @@ func runStart(cmd *cobra.Command, _ []string) (err error) {
 	// Embedded HTTP server + WebSocket hub. BaseContext ties every request to
 	// the daemon lifetime so SSE/WebSocket handlers exit on shutdown.
 	httpServer := server.New(server.Config{
-		Port:        port,
-		Host:        bindHost,
-		Engine:      engine,
-		SocketPath:  reportedSocketPath,
-		BaseContext: ctx,
+		Port:         port,
+		Host:         bindHost,
+		Engine:       engine,
+		SocketPath:   reportedSocketPath,
+		BuildVersion: version,
+		BaseContext:  ctx,
 	})
 
 	// Hand idle heap back to the OS after bursts instead of sitting at peak RSS.
@@ -601,6 +602,11 @@ func runDoctor(cmd *cobra.Command, _ []string) error {
 	fmt.Printf("=== WrongTrace Diagnostics (%s) ===\n", version)
 	fmt.Printf("OS / Arch      : %s / %s (CPUs: %d)\n", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
 	fmt.Printf("Workspace      : %s\n", absWatch)
+	if exe, err := os.Executable(); err == nil {
+		fmt.Printf("Executable     : %s\n", exe)
+	}
+	fmt.Printf("Data directory : %s\n", defaultDataDir())
+	fmt.Printf("Database       : %s\n", dbPath)
 
 	// 1. Storage Check
 	fmt.Print("\n[1] SQLite Database: ")
@@ -1381,14 +1387,7 @@ func mustCwd() string {
 }
 
 func defaultDataDir() string {
-	if dir := os.Getenv("WRONGTRACE_HOME"); dir != "" {
-		return dir
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	return filepath.Join(home, ".wrongtrace")
+	return core.UserWrongTraceDir()
 }
 
 func defaultSocketPath() string {

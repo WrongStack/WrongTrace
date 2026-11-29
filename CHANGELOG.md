@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Linux ARM64 release binaries and a manual GitHub Actions run that builds and smoke-tests release binaries without publishing them.
+- The CLI doctor reports the executable, data directory, and SQLite database path.
+
+### Fixed
+- Windows installers and self-updates can run repeatedly while an older daemon is still running. Installers and the updater require a valid checksum and the expected version before replacing the executable.
+- The POSIX installer handles spaces in shell profile paths. The Windows development launcher stops only the processes it started.
+- Release retries compare against the published files and keep an existing release intact when the rebuilt files differ.
+- Health diagnostics and settings report the running daemon's build version.
+
 ### Changed
 - Building from source now requires **Go 1.26** or newer (was 1.25, which is out of upstream support). `golang.org/x/sys` 0.49, `github.com/Microsoft/go-winio` 0.6.4 and `modernc.org/sqlite` 1.61 require it.
 - Dependency updates: `modernc.org/sqlite` 1.61.1, `github.com/go-chi/chi/v5` 5.5.0, `github.com/Microsoft/go-winio` 0.6.4, `golang.org/x/sys` 0.49.0; dashboard: React and React DOM 19.3, `@tanstack/react-query` 5.106, `@xyflow/react` 12.12, `lucide-react` 1.70, `@vitejs/plugin-react` 6.2.

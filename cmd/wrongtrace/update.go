@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/wrongstack/wrongtrace/internal/lock"
 )
 
 // releaseBaseURL is the GitHub repository that publishes release binaries.
@@ -27,7 +29,7 @@ var updateCmd = &cobra.Command{
 	Use:   "update",
 	Short: "Update the wrongtrace binary to the latest GitHub release",
 	Long: `Download the latest (or a specific) WrongTrace release for this platform,
-verify its SHA-256 checksum when the release publishes one, and replace the
+verify its published SHA-256 checksum, and replace the
 running binary in place. Restart a running daemon afterwards to pick it up.`,
 	Args: cobra.NoArgs,
 	RunE: runUpdate,
@@ -99,12 +101,12 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 	}
 	dir := filepath.Dir(exe)
 
-	// A previous Windows update leaves the replaced binary behind because a
-	// running .exe cannot be deleted; it is unlocked by now.
-	_ = os.Remove(exe + ".old")
-
 	// Stage next to the target so the final rename stays on one volume.
-	tmp, err := os.CreateTemp(dir, ".wrongtrace-update-*")
+	pattern := ".wrongtrace-update-*"
+	if runtime.GOOS == "windows" {
+		pattern = filepath.Base(exe) + ".update-*.exe"
+	}
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return fmt.Errorf("cannot write to %s (%w); re-run with sufficient permissions or reinstall with the install script", dir, err)
 	}
@@ -127,21 +129,18 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 	}
 
 	want, err := fetchChecksum(ctx, client, tag, asset)
-	switch {
-	case err != nil:
+	if err != nil {
 		return fmt.Errorf("fetch checksums: %w", err)
-	case want == "":
-		fmt.Fprintln(out, "Note: this release publishes no checksums.txt; skipping checksum verification.")
-	case !strings.EqualFold(want, sum):
-		return fmt.Errorf("checksum mismatch for %s: expected %s, got %s", asset, want, sum)
-	default:
-		fmt.Fprintln(out, "Checksum verified.")
 	}
+	if !strings.EqualFold(want, sum) {
+		return fmt.Errorf("checksum mismatch for %s: expected %s, got %s", asset, want, sum)
+	}
+	fmt.Fprintln(out, "Checksum verified.")
 
 	if err := os.Chmod(tmpPath, 0o755); err != nil {
 		return fmt.Errorf("chmod new binary: %w", err)
 	}
-	if err := smokeTestBinary(ctx, tmpPath); err != nil {
+	if err := smokeTestBinary(ctx, tmpPath, tag); err != nil {
 		return fmt.Errorf("downloaded binary failed to run: %w", err)
 	}
 
@@ -181,7 +180,7 @@ func latestReleaseTag(ctx context.Context, client *http.Client) (string, error) 
 // releaseAssetName mirrors the naming in .github/workflows/release.yml.
 func releaseAssetName(tag, goos, goarch string) (string, error) {
 	switch goos + "/" + goarch {
-	case "linux/amd64", "darwin/amd64", "darwin/arm64":
+	case "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64":
 		return fmt.Sprintf("wrongtrace-%s-%s-%s", tag, goos, goarch), nil
 	case "windows/amd64":
 		return fmt.Sprintf("wrongtrace-%s-%s-%s.exe", tag, goos, goarch), nil
@@ -209,8 +208,7 @@ func downloadTo(ctx context.Context, client *http.Client, url string, w io.Write
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// fetchChecksum returns the expected SHA-256 for asset from the release's
-// checksums.txt, or "" when the release predates published checksums.
+// fetchChecksum requires the release's published SHA-256 for the asset.
 func fetchChecksum(ctx context.Context, client *http.Client, tag, asset string) (string, error) {
 	url := fmt.Sprintf("%s/releases/download/%s/checksums.txt", releaseBaseURL, tag)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -222,9 +220,6 @@ func fetchChecksum(ctx context.Context, client *http.Client, tag, asset string) 
 		return "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return "", nil
-	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
 	}
@@ -245,19 +240,23 @@ func parseChecksums(r io.Reader, asset string) (string, error) {
 	return "", fmt.Errorf("%s not listed in checksums.txt", asset)
 }
 
-func smokeTestBinary(ctx context.Context, path string) error {
+func smokeTestBinary(ctx context.Context, path, tag string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, path, "--version").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
+	if got, want := strings.TrimSpace(string(out)), "wrongtrace version "+tag; got != want {
+		return fmt.Errorf("expected %q, got %q", want, got)
+	}
 	return nil
 }
 
 // replaceExecutable swaps newPath into exe. Unix allows renaming over a
 // running binary; Windows does not allow overwriting it but does allow
-// renaming it aside, so the old image moves to exe+".old" first.
+// renaming it aside. Each replacement gets its own backup so an older daemon
+// can keep its image mapped across subsequent updates.
 func replaceExecutable(exe, newPath string) error {
 	if runtime.GOOS != "windows" {
 		if err := os.Rename(newPath, exe); err != nil {
@@ -265,8 +264,16 @@ func replaceExecutable(exe, newPath string) error {
 		}
 		return nil
 	}
-	old := exe + ".old"
-	_ = os.Remove(old)
+	updateLock, err := lock.TryFile(exe + ".update.lock")
+	if errors.Is(err, lock.ErrAlreadyRunning) {
+		return fmt.Errorf("another installation or update is replacing %s", exe)
+	}
+	if err != nil {
+		return err
+	}
+	defer updateLock.Close()
+
+	old := newPath + ".old"
 	if err := os.Rename(exe, old); err != nil {
 		return fmt.Errorf("move current binary aside: %w", err)
 	}
@@ -276,6 +283,16 @@ func replaceExecutable(exe, newPath string) error {
 		}
 		return fmt.Errorf("install new binary: %w", err)
 	}
+	// Keep any backups still mapped by a process and clean them on a later run.
+	prefix := strings.ToLower(filepath.Base(exe)) + ".update-"
+	entries, _ := os.ReadDir(filepath.Dir(exe))
+	for _, entry := range entries {
+		name := strings.ToLower(entry.Name())
+		if !entry.IsDir() && strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".exe.old") {
+			_ = os.Remove(filepath.Join(filepath.Dir(exe), entry.Name()))
+		}
+	}
+	_ = os.Remove(exe + ".old") // legacy fixed backup name
 	return nil
 }
 

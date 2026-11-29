@@ -35,7 +35,9 @@ Watches your code with Tree-sitter, correlates AST-level edits with path-scoped 
 
 ## 📦 Installation
 
-Prebuilt binaries are published for **Linux x64**, **macOS (Apple Silicon and Intel)**, and **Windows x64**. The installers download the latest release, verify its SHA-256 checksum, and put `wrongtrace` on your `PATH`.
+The installers download a release binary, verify its SHA-256 checksum and version, and put `wrongtrace` on your `PATH`. The binary includes the production dashboard and runs from any directory without a source checkout, Go, Node.js, or Vite.
+
+The release workflow builds **Linux x64 and ARM64** (glibc 2.35+), **macOS Apple Silicon and Intel**, and **Windows x64**. Windows on ARM uses the x64 binary under emulation.
 
 **Linux / macOS**
 
@@ -58,10 +60,10 @@ wrongtrace --version
 | | Linux / macOS (`install.sh`) | Windows (`install.ps1`) |
 |:---|:---|:---|
 | Install location | `~/.local/bin/wrongtrace` | `%LOCALAPPDATA%\Programs\WrongTrace\wrongtrace.exe` |
-| PATH setup | Appends an `export PATH=...` line to `~/.zshrc`, `~/.bashrc` (+ `~/.bash_profile` on macOS), `~/.profile`, or a fish `conf.d` file — only if the directory is not already on `PATH` | Adds the directory to the **user** `Path` environment variable (no admin needed) |
+| PATH setup | Updates zsh, Bash, POSIX, or fish startup files when the install directory is missing from `PATH` | Adds the directory to user `Path` and prepends it in the current session |
 | Pin a version | `sh -s -- --version v0.3.19` or `WRONGTRACE_VERSION=v0.3.19` | `-Version v0.3.19` or `$env:WRONGTRACE_VERSION='v0.3.19'` |
 | Custom directory | `--dir /usr/local/bin` or `WRONGTRACE_INSTALL_DIR=...` | `-InstallDir C:\tools\wrongtrace` or `$env:WRONGTRACE_INSTALL_DIR=...` |
-| Leave PATH alone | `--no-modify-path` or `WRONGTRACE_NO_MODIFY_PATH=1` | `-NoModifyPath` or `$env:WRONGTRACE_NO_MODIFY_PATH='1'` |
+| Skip persistent PATH changes | `--no-modify-path` or `WRONGTRACE_NO_MODIFY_PATH=1` | `-NoModifyPath` or `$env:WRONGTRACE_NO_MODIFY_PATH='1'` |
 | Uninstall | `sh -s -- --uninstall` | `-Uninstall` (also removes the PATH entry) |
 
 Flags are passed through the pipe like this:
@@ -83,12 +85,12 @@ Uninstalling never touches your data in `WRONGTRACE_HOME` (`~/.wrongtrace`); del
 ```bash
 wrongtrace update            # install the latest release in place
 wrongtrace update --check    # only report whether a newer release exists
-wrongtrace update --version v0.3.16   # install a specific release (allows downgrade)
+wrongtrace update --version v0.3.19   # install a specific release (allows downgrade)
 ```
 
-`update` downloads the release asset for your platform, verifies it against the release's `checksums.txt`, makes sure it runs, and atomically swaps it in for the running binary (on Windows the old file is moved aside to `wrongtrace.exe.old` and cleaned up on the next update). Restart a running `wrongtrace start` daemon afterwards. If the binary lives in a directory you cannot write to (e.g. `/usr/local/bin`), run it with `sudo` or re-run the installer.
+`wrongtrace update` replaces the binary you invoked after checking its checksum and version. Windows keeps a uniquely named backup while the old executable is in use and removes unlocked backups during a later install or update. Re-running the installer also upgrades in place.
 
-Re-running the install script also upgrades in place.
+Stop and restart any running daemon to load the new version. Run the updater as the account that owns the installation directory, or use the installer for a system-wide installation.
 
 ### Building from Source
 
@@ -125,6 +127,8 @@ wrongtrace start --watch /path/to/project --port 3444
 
 Open **<http://localhost:3444>** in your browser.
 
+If you were running `dev.ps1` or `dev.sh`, stop that session before starting the installed daemon. Both modes use the same data directory and IPC endpoint by default. The dev scripts are for dashboard development with hot reload.
+
 Paths and ports resolve from flags first, then these environment
 variables, then platform defaults:
 
@@ -137,9 +141,15 @@ variables, then platform defaults:
 ---
 ### 3. Diagnostics & Health Check
 
+The main SQLite file is `$WRONGTRACE_HOME/wrongtrace.db`. Per-project databases live in `$WRONGTRACE_HOME/projects/<id>/wrongtrace.db`. The project registry, gateway routes, settings, and daemon log also live under the data directory. Use an absolute `WRONGTRACE_HOME` to keep a custom location consistent across terminals. The `--db` flag overrides the main SQLite file for that invocation.
+
 ```bash
 wrongtrace doctor
 ```
+
+`doctor` prints the executable, data directory, database, and IPC path in use. `wrongtrace status` reads a summary from the main SQLite file.
+
+For a local daemon, `GET /api/health` reports the running version. Compare it with `wrongtrace --version` after updating to see whether the daemon loaded the new binary.
 
 ---
 

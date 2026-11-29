@@ -107,6 +107,8 @@ type Config struct {
 	// any. Reported via /api/health so the dashboard can show agents the real
 	// connect path instead of guessing platform defaults.
 	SocketPath string
+	// BuildVersion identifies the running daemon in diagnostics and settings.
+	BuildVersion string
 	// AuthToken turns on bearer-token authentication on every non-static
 	// route (/api, /proxy, /v1, WebSocket). Empty keeps the historical
 	// unauthenticated loopback behavior. Falls back to WRONGTRACE_TOKEN when
@@ -533,6 +535,7 @@ func (s *Server) buildRouter() chi.Router {
 	h := &Handlers{
 		Engine:       s.cfg.Engine,
 		SocketPath:   s.cfg.SocketPath,
+		BuildVersion: s.cfg.BuildVersion,
 		HealthDetail: s.healthDetailAllowed,
 		Profiler: profiler.NewCollector(profiler.Config{
 			Store: store,

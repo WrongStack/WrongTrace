@@ -35,7 +35,7 @@ func tryLock(f *os.File) error {
 		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 			return ErrAlreadyRunning
 		}
-		return fmt.Errorf("lock daemon.lock: %w", err)
+		return fmt.Errorf("lock file range: %w", err)
 	}
 	return nil
 }
