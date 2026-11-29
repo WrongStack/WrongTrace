@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [0.3.20] - 2026-11-30
+
 ### Added
 - Linux ARM64 release binaries and a manual GitHub Actions run that builds and smoke-tests release binaries without publishing them.
 - The CLI doctor reports the executable, data directory, and SQLite database path.

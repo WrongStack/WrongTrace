@@ -10,12 +10,12 @@
         irm https://raw.githubusercontent.com/WrongStack/WrongTrace/master/install.ps1 | iex
 
     Environment overrides (useful with `irm | iex`, which cannot pass parameters):
-      WRONGTRACE_VERSION       release tag to install (default: latest), e.g. v0.3.17
+      WRONGTRACE_VERSION       release tag to install (default: latest), e.g. v0.3.20
       WRONGTRACE_INSTALL_DIR   target directory (default: %LOCALAPPDATA%\Programs\WrongTrace)
       WRONGTRACE_NO_MODIFY_PATH=1  never touch the user PATH
 
 .EXAMPLE
-    .\install.ps1 -Version v0.3.17 -InstallDir C:\tools\wrongtrace
+    .\install.ps1 -Version v0.3.20 -InstallDir C:\tools\wrongtrace
 
 .EXAMPLE
     .\install.ps1 -Uninstall
