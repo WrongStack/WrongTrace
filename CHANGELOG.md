@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.3.21] - 2026-11-30
+
+### Fixed
+- The daemon exits with an actionable error if it cannot acquire its instance lock, before opening SQLite or starting listeners.
+- Starting with a registered project ID shows the project's display name and uses its existing database.
+
+---
+
 ## [0.3.20] - 2026-11-30
 
 ### Added

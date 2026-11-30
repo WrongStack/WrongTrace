@@ -6,7 +6,7 @@
 
 Watches your code with Tree-sitter, correlates AST-level edits with path-scoped agent tool operations, ingests OpenTelemetry/profiler runtime traces, tracks inter-agent code collisions ("Who Broke Whose Code?"), provides an interactive Code Atlas with full-screen graph visualization, serves an embedded React dashboard, and operates an AI Gateway observer — all from a single, high-performance Go binary.
 
-[![Version](https://img.shields.io/badge/Version-0.3.20-blue.svg?style=flat)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.3.21-blue.svg?style=flat)](CHANGELOG.md)
 [![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-purple.svg)](LICENSE)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat&logo=react)](https://react.dev)
@@ -61,7 +61,7 @@ wrongtrace --version
 |:---|:---|:---|
 | Install location | `~/.local/bin/wrongtrace` | `%LOCALAPPDATA%\Programs\WrongTrace\wrongtrace.exe` |
 | PATH setup | Updates zsh, Bash, POSIX, or fish startup files when the install directory is missing from `PATH` | Adds the directory to user `Path` and prepends it in the current session |
-| Pin a version | `sh -s -- --version v0.3.20` or `WRONGTRACE_VERSION=v0.3.20` | `-Version v0.3.20` or `$env:WRONGTRACE_VERSION='v0.3.20'` |
+| Pin a version | `sh -s -- --version v0.3.21` or `WRONGTRACE_VERSION=v0.3.21` | `-Version v0.3.21` or `$env:WRONGTRACE_VERSION='v0.3.21'` |
 | Custom directory | `--dir /usr/local/bin` or `WRONGTRACE_INSTALL_DIR=...` | `-InstallDir C:\tools\wrongtrace` or `$env:WRONGTRACE_INSTALL_DIR=...` |
 | Skip persistent PATH changes | `--no-modify-path` or `WRONGTRACE_NO_MODIFY_PATH=1` | `-NoModifyPath` or `$env:WRONGTRACE_NO_MODIFY_PATH='1'` |
 | Uninstall | `sh -s -- --uninstall` | `-Uninstall` (also removes the PATH entry) |
@@ -69,13 +69,13 @@ wrongtrace --version
 Flags are passed through the pipe like this:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/WrongStack/WrongTrace/master/install.sh | sh -s -- --version v0.3.20 --dir /usr/local/bin
+curl -fsSL https://raw.githubusercontent.com/WrongStack/WrongTrace/master/install.sh | sh -s -- --version v0.3.21 --dir /usr/local/bin
 ```
 
 ```powershell
 # irm | iex cannot take parameters; download the script to pass them:
 irm https://raw.githubusercontent.com/WrongStack/WrongTrace/master/install.ps1 -OutFile install.ps1
-.\install.ps1 -Version v0.3.20
+.\install.ps1 -Version v0.3.21
 ```
 
 Uninstalling never touches your data in `WRONGTRACE_HOME` (`~/.wrongtrace`); delete it manually if you want a clean slate.
@@ -85,7 +85,7 @@ Uninstalling never touches your data in `WRONGTRACE_HOME` (`~/.wrongtrace`); del
 ```bash
 wrongtrace update            # install the latest release in place
 wrongtrace update --check    # only report whether a newer release exists
-wrongtrace update --version v0.3.20   # install a specific release (allows downgrade)
+wrongtrace update --version v0.3.21   # install a specific release (allows downgrade)
 ```
 
 `wrongtrace update` replaces the binary you invoked after checking its checksum and version. Windows keeps a uniquely named backup while the old executable is in use and removes unlocked backups during a later install or update. Re-running the installer also upgrades in place.

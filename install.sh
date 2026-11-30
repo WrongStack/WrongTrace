@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/WrongStack/WrongTrace/master/install.sh | sh
 #
 # Environment overrides:
-#   WRONGTRACE_VERSION      release tag to install (default: latest), e.g. v0.3.20
+#   WRONGTRACE_VERSION      release tag to install (default: latest), e.g. v0.3.21
 #   WRONGTRACE_INSTALL_DIR  target directory (default: $HOME/.local/bin)
 #   WRONGTRACE_NO_MODIFY_PATH=1  never touch shell profile files
 #
