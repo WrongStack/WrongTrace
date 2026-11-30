@@ -226,7 +226,7 @@ func runStart(cmd *cobra.Command, _ []string) (err error) {
 	repoName, _ := cmd.Flags().GetString("repo")
 	bindHost, _ := cmd.Flags().GetString("bind")
 
-	// Enforce single instance: prevent 2nd copy from running concurrently
+	// Hold the instance lock before opening SQLite or binding listeners.
 	instanceLock, err := lock.Acquire(dataDir, port)
 	if err != nil {
 		if errors.Is(err, lock.ErrAlreadyRunning) {
@@ -234,10 +234,9 @@ func runStart(cmd *cobra.Command, _ []string) (err error) {
 			// able to tell "I started the daemon" from "one was already up".
 			return fmt.Errorf("refusing duplicate execution: %w", err)
 		}
-		log.Printf("daemon: lock warning: %v", err)
-	} else {
-		defer instanceLock.Release()
+		return fmt.Errorf("acquire daemon instance lock: %w", err)
 	}
+	defer instanceLock.Release()
 
 	abs, err := filepath.Abs(watchDir)
 	if err != nil {

@@ -183,9 +183,11 @@ func NewEngine(cfg Config) *Engine {
 		}
 	} else if p, ok := firstActiveProject(loadedProjects); ok {
 		activeProjID = p.ID
-		cfg.RepoName = p.Name
 	}
 	if activeProjID != "" {
+		if name := loadedProjects[activeProjID].Name; name != "" {
+			cfg.RepoName = name
+		}
 		changed := false
 		for k, p := range loadedProjects {
 			expectedActive := (k == activeProjID)

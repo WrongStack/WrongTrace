@@ -84,10 +84,8 @@ func Acquire(dataDir string, port int) (*InstanceLock, error) {
 		return nil, err
 	}
 
-	// Record current PID. The file is advisory -- it only feeds the friendly
-	// message in step 1 -- so a failed write must not give up the lock: the
-	// caller treats any non-ErrAlreadyRunning error as "continue unlocked",
-	// which let every start run concurrently while daemon.pid was unwritable.
+	// The PID file is advisory. Keep the OS lock even when the PID cannot
+	// be recorded for the duplicate-instance message.
 	currentPID := strconv.Itoa(os.Getpid())
 	if err := os.WriteFile(pidPath, []byte(currentPID), 0o644); err != nil {
 		currentPID = ""
