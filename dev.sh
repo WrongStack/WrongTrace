@@ -12,7 +12,7 @@
 #      (HMR at :3444, proxying /api + /api/ws + /proxy to the daemon)
 #   4. on Ctrl+C tears BOTH processes down and cleans up
 #
-# Windows: use dev.ps1 (PowerShell 7). This script is for WSL / macOS / Linux.
+# Windows: use dev.ps1 (PowerShell 7) or dev.cmd (cmd.exe). This script is for WSL / macOS / Linux.
 
 if [ -z "${1:-}" ]; then
   if [ -n "${WRONGTRACE_PORT:-}" ]; then

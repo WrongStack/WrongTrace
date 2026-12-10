@@ -15,7 +15,7 @@
 #      (HMR at :3444, proxying /api + /api/ws + /proxy to the daemon)
 #   4. Ctrl+C (or process exit) tears BOTH down, including vite's children
 #
-# POSIX systems: use dev.sh.
+# cmd.exe: use dev.cmd (wrapper around this script). POSIX systems: use dev.sh.
 
 [CmdletBinding()]
 param(

@@ -1,2 +1,5 @@
 # Shell scripts must keep LF endings even in Windows checkouts, or sh fails on .
 *.sh text eol=lf
+# cmd.exe batch files need CRLF; LF-only batch files misparse labels and blocks.
+*.cmd text eol=crlf
+*.bat text eol=crlf

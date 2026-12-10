@@ -127,7 +127,7 @@ wrongtrace start --watch /path/to/project --port 3444
 
 Open **<http://localhost:3444>** in your browser.
 
-If you were running `dev.ps1` or `dev.sh`, stop that session before starting the installed daemon. Both modes use the same data directory and IPC endpoint by default. The dev scripts are for dashboard development with hot reload.
+If you were running `dev.ps1`, `dev.cmd` or `dev.sh`, stop that session before starting the installed daemon. Both modes use the same data directory and IPC endpoint by default. The dev scripts are for dashboard development with hot reload.
 
 Paths and ports resolve from flags first, then these environment
 variables, then platform defaults:
